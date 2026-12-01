@@ -1,0 +1,15 @@
+{
+  "name": "wechat-miniprogram",
+  "displayName": "WeChat Mini Program",
+  "version": "1.0.0",
+  "description": "Full-lifecycle WeChat Mini Program development plugin covering Native WXML/WXSS/TS, Taro, CloudBase, WeChat DevTools CLI workflows, bundle/compliance auditing, and E2E automation.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "yanghuayun"
+  },
+  "suggestedPrompts": [
+    "Audit my WeChat Mini Program for bundle size, setData issues, and review compliance",
+    "Scaffold a new WeChat Mini Program page or Taro page with TypeScript and subpackage config",
+    "Build npm and generate a preview QR code via WeChat DevTools CLI"
+  ]
+}
