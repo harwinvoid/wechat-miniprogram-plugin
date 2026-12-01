@@ -2,14 +2,33 @@
   "name": "wechat-miniprogram",
   "displayName": "WeChat Mini Program",
   "version": "1.0.0",
-  "description": "Full-lifecycle WeChat Mini Program development plugin covering Native WXML/WXSS/TS, Taro, CloudBase, WeChat DevTools CLI workflows, bundle/compliance auditing, and E2E automation.",
+  "description": "WeChat Mini Program (微信小程序) toolkit: Native WXML/WXSS/TS, Taro weapp, CloudBase (云开发), DevTools CLI, bundle/compliance audit, and E2E testing.",
   "logo": "assets/logo.svg",
+  "category": "Developer Tools",
+  "license": "MIT",
   "author": {
     "name": "yanghuayun"
   },
+  "keywords": [
+    "wechat",
+    "miniprogram",
+    "wechat-miniprogram",
+    "weapp",
+    "wxml",
+    "wxss",
+    "taro",
+    "cloudbase",
+    "wx-cloud",
+    "devtools",
+    "automator",
+    "微信小程序",
+    "小程序",
+    "云开发",
+    "微信开发者工具"
+  ],
   "suggestedPrompts": [
     "Audit my WeChat Mini Program for bundle size, setData issues, and review compliance",
-    "Scaffold a new WeChat Mini Program page or Taro page with TypeScript and subpackage config",
-    "Build npm and generate a preview QR code via WeChat DevTools CLI"
+    "Detect my Mini Program stack (Native or Taro) and scaffold a TypeScript subpackage page",
+    "Check WeChat DevTools CLI and E2E automator readiness, then build npm and preview"
   ]
 }

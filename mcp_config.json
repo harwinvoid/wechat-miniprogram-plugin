@@ -2,8 +2,7 @@
   "mcpServers": {
     "wechat-miniprogram-tools": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/mcp-server/server.mjs"],
-      "cwd": "${PLUGIN_ROOT}"
+      "args": ["${PLUGIN_ROOT}/mcp-server/server.mjs"]
     }
   }
 }

@@ -1,0 +1,79 @@
+name: Validate Antigravity Plugin
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check Node ESM script syntax
+        run: |
+          find . -name '*.mjs' -not -path './.git/*' -not -path './node_modules/*' -print0 | xargs -0 -n1 node --check
+
+      - name: Verify manifest, assets, and skill structure
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            const manifest = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
+            if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(manifest.name || "")) {
+              throw new Error(`Invalid kebab-case plugin name: ${manifest.name}`);
+            }
+            if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(manifest.version || "")) {
+              throw new Error(`Invalid semver version: ${manifest.version}`);
+            }
+            if (!manifest.description || manifest.description.length > 160) {
+              throw new Error(`description must be 1..160 chars (got ${(manifest.description || "").length})`);
+            }
+            if (!manifest.logo || !fs.existsSync(manifest.logo)) {
+              throw new Error(`Missing logo asset: ${manifest.logo}`);
+            }
+            if (!Array.isArray(manifest.suggestedPrompts) || manifest.suggestedPrompts.length !== 3) {
+              throw new Error("suggestedPrompts must contain exactly 3 prompts");
+            }
+            for (const reqFile of ["README.md", "LICENSE", "mcp_config.json", "rules/AGENTS.md"]) {
+              if (!fs.existsSync(reqFile)) throw new Error(`Missing required file: ${reqFile}`);
+            }
+            JSON.parse(fs.readFileSync("mcp_config.json", "utf8"));
+
+            for (const entry of fs.readdirSync("skills", { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue;
+              const skillPath = path.join("skills", entry.name, "SKILL.md");
+              const raw = fs.readFileSync(skillPath, "utf8");
+              if (Buffer.byteLength(raw, "utf8") >= 24000) {
+                throw new Error(`${skillPath} exceeds 24,000 byte limit`);
+              }
+              const match = raw.match(/^---\r?\n[\s\S]*?\bname:\s*([^\r\n]+)/);
+              if (!match || match[1].trim() !== entry.name) {
+                throw new Error(`${skillPath} frontmatter name does not match directory ${entry.name}`);
+              }
+            }
+            console.log("Manifest, assets, and skill structure checks passed.");
+          '
+
+      - name: Install Antigravity CLI and run strict validation
+        run: |
+          if ! command -v agy >/dev/null 2>&1; then
+            curl -fsSL https://antigravity.google/cli/install.sh | bash
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
+          agy plugin validate --strict --json .
+          git archive --format=zip --output=/tmp/wechat-miniprogram.zip HEAD
+          agy plugin validate --strict /tmp/wechat-miniprogram.zip

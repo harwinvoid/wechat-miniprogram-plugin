@@ -1,7 +1,13 @@
 .DS_Store
+Thumbs.db
 node_modules/
 *.zip
+*.tgz
+*.log
+npm-debug.log*
 .env
 .env.*
+.vscode/
+.idea/
 tmp/
 coverage/
