@@ -56,13 +56,13 @@ export function CountdownBadge({ initialSeconds }: { initialSeconds: number }) {
 
 Because WeChat WXML `<template>` cannot recursively reference itself, Taro statically expands `base.wxml` up to `mini.baseLevel` layers (`tmpl_0_`..`tmpl_15_` by default):
 
-- **The `baseLevel = 16` cliff**: Once rendered WXML exceeds `baseLevel` layers, Taro inserts a `<comp>` custom component (`comp.wxml`) to restart template depth from `tmpl_0_`. If this occurs inside a `.map()` list of $N$ items, it instantiates $N$ extra custom components and adds extra host nodes and `setData` path overhead.
-- **Count UI-library slot wrappers**: UI primitives (`Card`, `Popup`, `Cell`, `Tabs`/`TabPane`, `InfiniteScroll`) add 1–4 hidden WXML layers around your JSX children.
+- **The `baseLevel = 16` cliff**: Once rendered WXML exceeds `baseLevel` layers, Taro inserts a `<comp>` custom component (`comp.wxml`) to restart template depth from `tmpl_0_`. If this occurs inside a `.map()` or `v-for` list of N items, it instantiates N extra custom components and adds extra host nodes and `setData` path overhead.
+- **Count UI-library slot wrappers**: UI primitives (cards, popups, cells, tabs, scroll wrappers) add 1–4 hidden WXML layers around your JSX/template children.
 - **High-ROI flattening patterns**:
-  - Pass `className` / `contentClassName` directly to UI components (e.g., `<Card contentClassName="...">`, `<CellLayout className="...">`, `<Empty className="...">`) instead of wrapping children in an extra `<View>`.
-  - Replace bare/key-only loop wrappers (`<View key={k}>`) with `<Fragment key={k}>` / `<>...</>`.
-  - Use nav-only `<Tabs>` (render only the active pane outside `Tabs`) and `destroyPopupOnHide` on heavy modals so deep off-screen trees do not stay mounted.
-  - Wrap independent deep or high-frequency subtrees in `<CustomWrapper>` to reset WXML template depth and isolate `setData` payloads.
+  - Pass `className` (or component slot class props) directly to UI components instead of wrapping children in an extra `<View>` / `<view>`.
+  - Replace bare/key-only loop wrappers (`<View key={k}>`) with Fragments (`<Fragment key={k}>` / `<>...</>` in React, or `<template v-for>` in Vue).
+  - Avoid keeping heavy off-screen tab or popup subtrees mounted — render active panes/modals conditionally or enable your UI library's lazy-render / destroy-on-hide option.
+  - Wrap independent deep or high-frequency subtrees in `<CustomWrapper>` (or `<custom-wrapper>` in Vue) to reset WXML template depth and isolate `setData` payloads.
 - Run `wx_audit_project` to check `domNesting` metrics (`taroBaseLevel`, `maxSingleFileDepth`, `maxCumulativeDepth`, `maxLoopDepth`) and `PERF_DOM_DEEP_NESTING` / `PERF_LIST_ITEM_DEEP_NESTING` / `PERF_REDUNDANT_WRAPPER`.
 
 ## 4. Bundle Size & Taro 4 Compiler Optimization

@@ -53,6 +53,12 @@ jobs:
             }
             JSON.parse(fs.readFileSync("mcp_config.json", "utf8"));
 
+            const serverSrc = fs.readFileSync("mcp-server/server.mjs", "utf8");
+            const srvVerMatch = serverSrc.match(/SERVER_INFO\s*=\s*\{[\s\S]*?version:\s*[\x27"]([^\x27"]+)[\x27"]/);
+            if (!srvVerMatch || srvVerMatch[1] !== manifest.version) {
+              throw new Error(`Version mismatch: plugin.json=${manifest.version}, server.mjs=${srvVerMatch?.[1]}`);
+            }
+
             for (const entry of fs.readdirSync("skills", { withFileTypes: true })) {
               if (!entry.isDirectory()) continue;
               const skillPath = path.join("skills", entry.name, "SKILL.md");
@@ -66,6 +72,67 @@ jobs:
               }
             }
             console.log("Manifest, assets, and skill structure checks passed.");
+          '
+
+      - name: Run MCP nesting audit smoke test
+        run: |
+          node -e '
+            const assert = require("assert");
+            const fs = require("fs");
+            const os = require("os");
+            const path = require("path");
+            const readline = require("readline");
+            const { spawn } = require("child_process");
+
+            (async () => {
+              const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wx-ci-"));
+              try {
+                fs.mkdirSync(path.join(tmp, "src/pages/index"), { recursive: true });
+                fs.mkdirSync(path.join(tmp, "src/components/wxs"), { recursive: true });
+                fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ dependencies: { "@tarojs/taro": "4.2.0", react: "18.0.0" } }));
+                fs.writeFileSync(path.join(tmp, "src/app.config.ts"), "export default defineAppConfig({ pages: [\"pages/index/index\"], lazyCodeLoading: \"requiredComponents\" });");
+                fs.writeFileSync(path.join(tmp, "src/pages/index/index.tsx"), [
+                  "import { View, Text } from \"@tarojs/components\";",
+                  "function List<T>(_p: any) { return <View />; }",
+                  "export default function Page(p: any) {",
+                  "  const fn = <T,>(x: T) => x;",
+                  "  return <View><List<string> /><View xlink:href=\"x\" extendsFoo=\"1\" {...p /* } */}><Text>{String(fn(1))}</ Text></View></View>;",
+                  "}",
+                ].join("\n"));
+                fs.writeFileSync(path.join(tmp, "src/components/wxs/index.wxml"), "<view wx:if={{a > 0}}><text>ok</text></view>");
+
+                const proc = spawn("node", ["mcp-server/server.mjs"], { stdio: ["pipe", "pipe", "pipe"] });
+                const pending = new Map();
+                const rl = readline.createInterface({ input: proc.stdout, crlfDelay: Infinity });
+                rl.on("line", (line) => {
+                  if (!line.trim()) return;
+                  const msg = JSON.parse(line);
+                  if (pending.has(msg.id)) {
+                    const { resolve, timer } = pending.get(msg.id);
+                    clearTimeout(timer);
+                    pending.delete(msg.id);
+                    resolve(msg);
+                  }
+                });
+                const req = (method, params) => new Promise((resolve, reject) => {
+                  const id = pending.size + Math.random();
+                  const timer = setTimeout(() => reject(new Error(`Timeout: ${method}`)), 4000);
+                  pending.set(id, { resolve, timer });
+                  proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+                });
+                await req("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ci", version: "1.0.0" } });
+                const det = JSON.parse((await req("tools/call", { name: "wx_detect_project", arguments: { projectPath: tmp } })).result.content[0].text);
+                assert.strictEqual(det.taroBaseLevel, 16);
+                const aud = JSON.parse((await req("tools/call", { name: "wx_audit_project", arguments: { projectPath: tmp } })).result.content[0].text);
+                assert.strictEqual(aud.domNesting.filesAnalyzed, 2);
+                assert.ok(aud.domNesting.maxSingleFileDepth <= 3);
+                proc.stdin.end();
+                proc.kill();
+                console.log("MCP nesting audit smoke test passed.");
+              } finally {
+                fs.rmSync(tmp, { recursive: true, force: true });
+              }
+            })().catch((e) => { console.error(e); process.exit(1); });
           '
 
       - name: Install Antigravity CLI and run strict validation

@@ -12,7 +12,7 @@ Use this skill when `wx_detect_project` reports `taro-react` or `taro-vue` (or w
 
 ## 1. Inspect Project & Build Target
 
-1. Call `wx_detect_project` to inspect `package.json`, `src/app.config.*`, `project.config.json` (`miniprogramRoot`, `miniprogramRootExists`), `taroProjectConfig` path, framework (`taro-react` vs `taro-vue`), and Taro bundler (`webpack5` vs `vite`).
+1. Call `wx_detect_project` to inspect `package.json`, `src/app.config.*`, `project.config.json` (`miniprogramRoot`, `miniprogramRootExists`), `taroProjectConfig` path, `taroBaseLevel`/`taroBaseLevelSource`, framework (`taro-react` vs `taro-vue`), and Taro bundler (`webpack5` vs `vite`).
 2. Read `config/index.*` directly to confirm the exact `outputRoot` (commonly `dist/` or `dist/weapp`), Taro major version (3 vs 4), and compiler plugin config.
 
 ## 2. Authoring Pages & Configs

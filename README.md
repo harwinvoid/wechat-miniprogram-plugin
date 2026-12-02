@@ -10,7 +10,7 @@ Full-lifecycle WeChat Mini Program development plugin for Google Antigravity, co
 
 ### 1. Always-On Rules (`rules/AGENTS.md`)
 - Per-package (`<= 2 MB` for main and each subpackage) & total package (`<= 20 MB`) guardrails, `lazyCodeLoading`, and subpackage strategy
-- `setData` performance discipline, DOM/WXML/JSX nesting depth (`baseLevel = 16` guardrail), and `wx:key` requirements
+- `setData` performance discipline, DOM/WXML/JSX nesting depth (Taro `baseLevel = 16` & Native WXML guardrails), and `wx:key` requirements
 - Secret & compliance protection (`appSecret` / `private.<appid>.key` leakage, HTTPS/WSS, `requiredPrivateInfos`, privacy authorization, deprecated APIs)
 - Taro (`CustomWrapper`, `*.config.ts`, `baseLevel` awareness) & CloudBase (`cloud.getWXContext().OPENID`) best practices
 

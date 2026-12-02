@@ -91,6 +91,6 @@ Choose the sharing workflow that best fits your team:
 Package with `git archive` (works cross-platform on macOS, Linux, and Windows, excludes `.git/`, and guarantees untracked or `.gitignore`-d files such as `.env*`, `tmp/`, and `coverage/` are never bundled), then validate the archive directly:
 
 ```bash
-git archive --format=zip --output=wechat-miniprogram-1.0.0.zip HEAD
-agy plugin validate --strict wechat-miniprogram-1.0.0.zip
+git archive --format=zip --output=wechat-miniprogram-1.1.0.zip HEAD
+agy plugin validate --strict wechat-miniprogram-1.1.0.zip
 ```

@@ -28,6 +28,12 @@ import {
   buildNestingAudit,
   detectTaroBaseLevel,
 } from './nesting-audit.mjs';
+import {
+  buildLineIndex,
+  lineFromIndex,
+  sanitizeJsSource,
+  stripWxmlComments,
+} from './text-utils.mjs';
 
 const SERVER_INFO = {
   name: 'wechat-miniprogram-tools',
@@ -225,30 +231,6 @@ function walkFiles(dir, { skipDirs = IGNORED_DIRS, skipPaths = new Set(), rootRe
     }
   }
   return results;
-}
-
-function buildLineIndex(content) {
-  const offsets = [0];
-  for (let i = 0; i < content.length; i += 1) {
-    if (content.charCodeAt(i) === 10) {
-      offsets.push(i + 1);
-    }
-  }
-  return offsets;
-}
-
-function lineFromIndex(offsets, index) {
-  let lo = 0;
-  let hi = offsets.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid] <= index) {
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return Math.max(1, hi + 1);
 }
 
 function resolveProjectMetadata(projectDir) {
@@ -755,138 +737,6 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
 
 function pushFinding(findings, finding) {
   findings.push(finding);
-}
-
-/**
- * Strip WXML HTML comments (`<!-- ... -->`) while preserving newlines so line offsets remain exact.
- */
-function stripWxmlComments(content) {
-  return content.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
-}
-
-/**
- * Strip JS/TS comments (`//...`, `/*...* /`) while preserving string literals, regex literals,
- * and exact line offsets. When `blankStrings` is true, also blanks string/regex interiors
- * (keeping delimiters and newlines) so structural brace/paren scanners cannot be misled.
- */
-function sanitizeJsSource(content, { blankStrings = false } = {}) {
-  const len = content.length;
-  const out = new Array(len);
-  let i = 0;
-  let lastSigChar = '';
-  let lastWord = '';
-
-  const REGEX_PREV_CHARS = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '\n', '+', '-', '*', '%', '^', '~', '<', '>']);
-  const REGEX_PREV_WORDS = new Set(['return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'yield', 'await', 'else', 'do']);
-
-  while (i < len) {
-    const ch = content[i];
-    const next = i + 1 < len ? content[i + 1] : '';
-
-    // Single-line comment
-    if (ch === '/' && next === '/') {
-      out[i++] = ' ';
-      out[i++] = ' ';
-      while (i < len && content[i] !== '\n') {
-        out[i++] = ' ';
-      }
-      continue;
-    }
-
-    // Block comment
-    if (ch === '/' && next === '*') {
-      out[i++] = ' ';
-      out[i++] = ' ';
-      while (i < len) {
-        if (content[i] === '*' && i + 1 < len && content[i + 1] === '/') {
-          out[i++] = ' ';
-          out[i++] = ' ';
-          break;
-        }
-        out[i] = content[i] === '\n' ? '\n' : ' ';
-        i += 1;
-      }
-      continue;
-    }
-
-    // String or template literal
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const quote = ch;
-      out[i++] = quote;
-      while (i < len) {
-        const c = content[i];
-        if (c === '\\') {
-          out[i] = blankStrings ? ' ' : c;
-          i += 1;
-          if (i < len) {
-            out[i] = content[i] === '\n' ? '\n' : blankStrings ? ' ' : content[i];
-            i += 1;
-          }
-          continue;
-        }
-        if (c === quote) {
-          out[i++] = quote;
-          break;
-        }
-        out[i] = c === '\n' ? '\n' : blankStrings ? ' ' : c;
-        i += 1;
-      }
-      lastSigChar = quote;
-      lastWord = '';
-      continue;
-    }
-
-    // Regex literal heuristic (prevents quotes/slashes inside `/.../` from corrupting lexer)
-    if (ch === '/' && (REGEX_PREV_CHARS.has(lastSigChar) || REGEX_PREV_WORDS.has(lastWord))) {
-      let j = i + 1;
-      let inClass = false;
-      let closed = false;
-      while (j < len && content[j] !== '\n') {
-        const rc = content[j];
-        if (rc === '\\') {
-          j += 2;
-          continue;
-        }
-        if (rc === '[') {
-          inClass = true;
-        } else if (rc === ']') {
-          inClass = false;
-        } else if (rc === '/' && !inClass) {
-          closed = true;
-          j += 1;
-          while (j < len && /[a-zA-Z]/.test(content[j])) j += 1;
-          break;
-        }
-        j += 1;
-      }
-      if (closed) {
-        out[i] = '/';
-        for (let k = i + 1; k < j; k += 1) {
-          out[k] = blankStrings && k < j - 1 ? ' ' : content[k];
-        }
-        i = j;
-        lastSigChar = '/';
-        lastWord = '';
-        continue;
-      }
-    }
-
-    out[i] = ch;
-    if (/[A-Za-z0-9_$]/.test(ch)) {
-      if (/[A-Za-z0-9_$]/.test(lastSigChar)) {
-        lastWord += ch;
-      } else {
-        lastWord = ch;
-      }
-      lastSigChar = ch;
-    } else if (ch === '\n' || !/\s/.test(ch)) {
-      lastSigChar = ch;
-      lastWord = '';
-    }
-    i += 1;
-  }
-
-  return out.join('');
 }
 
 function findMatchingDelim(src, openIdx, openCh, closeCh) {
@@ -2051,7 +1901,7 @@ const TOOLS = [
   {
     name: 'wx_detect_project',
     description:
-      'Detect WeChat Mini Program stack (Native, Taro React/Vue, CloudBase), configs, pages, subpackages, packOptions, usingComponents, and local DevTools CLI.',
+      'Detect WeChat Mini Program stack (Native, Taro React/Vue, CloudBase), configs, pages, subpackages, Taro baseLevel, packOptions, usingComponents, and local DevTools CLI.',
     inputSchema: {
       type: 'object',
       properties: {
