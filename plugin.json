@@ -7,8 +7,11 @@
   "category": "Developer Tools",
   "license": "MIT",
   "author": {
-    "name": "yanghuayun"
+    "name": "harwinvoid",
+    "url": "https://github.com/harwinvoid"
   },
+  "homepage": "https://github.com/harwinvoid/wechat-miniprogram-plugin",
+  "repository": "https://github.com/harwinvoid/wechat-miniprogram-plugin",
   "keywords": [
     "wechat",
     "miniprogram",
