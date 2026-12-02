@@ -22,10 +22,16 @@ import {
   runDevToolsAction,
   validatePort,
 } from './devtools-cli.mjs';
+import {
+  analyzeJsxFile,
+  analyzeWxmlOrVueTemplate,
+  buildNestingAudit,
+  detectTaroBaseLevel,
+} from './nesting-audit.mjs';
 
 const SERVER_INFO = {
   name: 'wechat-miniprogram-tools',
-  version: '1.0.0',
+  version: '1.1.0',
 };
 
 // Ordered latest-first per MCP version negotiation rules.
@@ -443,10 +449,15 @@ function handleDetectProject({ projectPath }) {
       : {};
   const tabBarList = Array.isArray(meta.appJson?.tabBar?.list) ? meta.appJson.tabBar.list : [];
 
+  const taroBaseLevelInfo = detectTaroBaseLevel(dir, meta);
+
   return {
     projectDir: dir,
     stack: meta.stack,
     taroBundler: meta.taroBundler,
+    ...(taroBaseLevelInfo
+      ? { taroBaseLevel: taroBaseLevelInfo.baseLevel, taroBaseLevelSource: taroBaseLevelInfo.source }
+      : {}),
     hasCloudBase: meta.hasCloudBase,
     hasTypeScript: meta.hasTypeScript,
     hasMiniprogramNpm: meta.hasMiniprogramNpm,
@@ -1382,6 +1393,7 @@ function handleAuditProject({ projectPath }) {
 
   const allTargetFiles = Array.from(fileSet);
   const usedPrivateApis = new Map();
+  const fileAnalysesMap = new Map();
   let filesScanned = 0;
 
   const secretKeyRe =
@@ -1481,6 +1493,7 @@ function handleAuditProject({ projectPath }) {
 
     // 3. WXML rules (comments stripped, Mustache-aware tag extraction)
     if (isWxml) {
+      fileAnalysesMap.set(filePath, analyzeWxmlOrVueTemplate(content, { isVue: false, lineOffsets }));
       const wxmlNoComments = stripWxmlComments(content);
       const tags = extractWxmlOpenTags(wxmlNoComments);
       for (const tag of tags) {
@@ -1550,6 +1563,13 @@ function handleAuditProject({ projectPath }) {
         suggestion: 'Use wx.login on backend plus button open-type="chooseAvatar" and <input type="nickname" />.',
       });
     }
+
+    // 9. DOM / JSX / Vue template nesting analysis
+    if (ext === '.tsx' || ext === '.jsx') {
+      fileAnalysesMap.set(filePath, analyzeJsxFile(content, { lineOffsets }));
+    } else if (ext === '.vue') {
+      fileAnalysesMap.set(filePath, analyzeWxmlOrVueTemplate(content, { isVue: true, lineOffsets }));
+    }
   }
 
   // Config-level checks
@@ -1600,6 +1620,8 @@ function handleAuditProject({ projectPath }) {
   }
   auditCloudFunctions(findings, meta);
 
+  const domNesting = buildNestingAudit({ fileAnalysesMap, projectDir: dir, meta, findings });
+
   const summary = {
     total: findings.length,
     P0: findings.filter((f) => f.severity === 'P0').length,
@@ -1613,6 +1635,7 @@ function handleAuditProject({ projectPath }) {
     filesScanned,
     skippedFilesCount: skippedFiles.length,
     summary,
+    domNesting,
     findings,
   };
 }
@@ -2055,7 +2078,7 @@ const TOOLS = [
   {
     name: 'wx_audit_project',
     description:
-      'Statically audit Mini Program code and config for secrets/private keys, insecure HTTP/WS, missing wx:key, setData anti-patterns, privacy scopes, CloudBase auth, and missing pages.',
+      'Statically audit Mini Program code and config for secrets/private keys, insecure HTTP/WS, missing wx:key, setData anti-patterns, DOM/JSX/WXML nesting depth & Taro baseLevel risks, privacy scopes, CloudBase auth, and missing pages.',
     inputSchema: {
       type: 'object',
       properties: {

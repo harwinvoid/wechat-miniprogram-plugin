@@ -52,7 +52,20 @@ export function CountdownBadge({ initialSeconds }: { initialSeconds: number }) {
 - **Vue 3**: Register `VirtualList` / `VirtualWaterfall` in `src/app.ts` (`app.use(...)`) before using in templates.
 - Never store huge raw API responses in React/Vue state if only a projection is rendered; strip unused fields before updating state.
 
-## 3. Bundle Size & Taro 4 Compiler Optimization
+## 3. JSX / WXML Nesting Depth & `baseLevel` (Default 16)
+
+Because WeChat WXML `<template>` cannot recursively reference itself, Taro statically expands `base.wxml` up to `mini.baseLevel` layers (`tmpl_0_`..`tmpl_15_` by default):
+
+- **The `baseLevel = 16` cliff**: Once rendered WXML exceeds `baseLevel` layers, Taro inserts a `<comp>` custom component (`comp.wxml`) to restart template depth from `tmpl_0_`. If this occurs inside a `.map()` list of $N$ items, it instantiates $N$ extra custom components and adds extra host nodes and `setData` path overhead.
+- **Count UI-library slot wrappers**: UI primitives (`Card`, `Popup`, `Cell`, `Tabs`/`TabPane`, `InfiniteScroll`) add 1–4 hidden WXML layers around your JSX children.
+- **High-ROI flattening patterns**:
+  - Pass `className` / `contentClassName` directly to UI components (e.g., `<Card contentClassName="...">`, `<CellLayout className="...">`, `<Empty className="...">`) instead of wrapping children in an extra `<View>`.
+  - Replace bare/key-only loop wrappers (`<View key={k}>`) with `<Fragment key={k}>` / `<>...</>`.
+  - Use nav-only `<Tabs>` (render only the active pane outside `Tabs`) and `destroyPopupOnHide` on heavy modals so deep off-screen trees do not stay mounted.
+  - Wrap independent deep or high-frequency subtrees in `<CustomWrapper>` to reset WXML template depth and isolate `setData` payloads.
+- Run `wx_audit_project` to check `domNesting` metrics (`taroBaseLevel`, `maxSingleFileDepth`, `maxCumulativeDepth`, `maxLoopDepth`) and `PERF_DOM_DEEP_NESTING` / `PERF_LIST_ITEM_DEEP_NESTING` / `PERF_REDUNDANT_WRAPPER`.
+
+## 4. Bundle Size & Taro 4 Compiler Optimization
 
 - Build (`npm run build:weapp`) and call `wx_analyze_bundle({ projectPath })` so it scans the resolved `miniprogramRoot` (e.g., `dist/` or `dist/weapp`). Only pass `targetDir` when overriding a non-standard `outputRoot`.
 - Keep **each package (main and every subpackage) <= 2 MB** and combined total **<= 20 MB**.

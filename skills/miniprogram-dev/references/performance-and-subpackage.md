@@ -45,6 +45,7 @@
 3. **Avoid `setData` in loops**: Build a single patch object or batch updates before calling `setData` once.
 4. **Never drive scroll animations with `setData` in `onPageScroll`**: Use `IntersectionObserver` for visibility/sticky triggers, or WXS (`<wxs>`) / Skyline worklets for frame-accurate gesture/scroll UI.
 5. **Virtualize long lists**: Render windowed slices or use Skyline `<list-view>` / `<grid-view>` (or WebView `recycle-view`) for hundreds of items.
+6. **Keep WXML trees shallow**: Keep total page nodes well under 1000 and WXML depth shallow (target `<= 12` per template, strictly `< 32`). Use `<block wx:if>` / `<block wx:for>` instead of unstyled wrapper `<view>` tags, and remove redundant single-child `<view>` wrappers inside `wx:for` loops. Use `wx_audit_project` to inspect `domNesting` metrics.
 
 ## Skyline Rendering & Worklets
 

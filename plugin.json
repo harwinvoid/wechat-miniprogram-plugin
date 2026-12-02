@@ -1,8 +1,8 @@
 {
   "name": "wechat-miniprogram",
   "displayName": "WeChat Mini Program",
-  "version": "1.0.0",
-  "description": "WeChat Mini Program (微信小程序) toolkit: Native WXML/WXSS/TS, Taro weapp, CloudBase (云开发), DevTools CLI, bundle/compliance audit, and E2E testing.",
+  "version": "1.1.0",
+  "description": "WeChat Mini Program (微信小程序) toolkit: Native WXML/WXSS/TS, Taro weapp, CloudBase (云开发), DevTools CLI, bundle/nesting/compliance audit, and E2E testing.",
   "logo": "assets/logo.svg",
   "category": "Developer Tools",
   "license": "MIT",

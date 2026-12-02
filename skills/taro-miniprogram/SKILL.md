@@ -32,9 +32,10 @@ Use this skill when `wx_detect_project` reports `taro-react` or `taro-vue` (or w
 - Wrap native custom components cleanly via `usingComponents` in `*.config.ts` and handle event detail (`e.detail`).
 - See [Taro WeChat Pitfalls](./references/taro-wechat-pitfalls.md) for React 18 / Vue 3, share-hook config flags, selector scope, and compilation traps.
 
-## 4. Performance, Bundle Analysis & Review Readiness
+## 4. Performance, Nesting Depth & Review Readiness
 
-- Wrap high-frequency interactive subtrees (countdowns, forms, tab indicators, chat bubbles) in `<CustomWrapper>` with the ticking state **colocated inside** the wrapped component so `setData` diffs only that subtree.
+- Keep cumulative WXML depth (JSX + UI-library slot wrappers) below `mini.baseLevel` (default `16`) to avoid Taro `<comp>` recursive custom-component instantiation, especially inside `.map()` lists. Run `wx_audit_project` to inspect `domNesting`, `PERF_DOM_DEEP_NESTING`, `PERF_LIST_ITEM_DEEP_NESTING`, and `PERF_REDUNDANT_WRAPPER`.
+- Wrap high-frequency interactive or deep subtrees (countdowns, forms, tab indicators, async sections) in `<CustomWrapper>` with state **colocated inside** the wrapped component so `setData` diffs only that subtree and template depth resets.
 - Build first (`npm run build:weapp`) and call `wx_analyze_bundle({ projectPath })` so it scans the project's resolved `miniprogramRoot` (e.g., `dist/` or `dist/weapp`). Only pass `targetDir` when overriding a non-standard `outputRoot` — never hardcode `targetDir: "dist"` in multi-target repos that also emit `dist/h5/`.
-- Before WeChat submission, run `wx_audit_project` (or invoke the `miniprogram-reviewer` agent / `miniprogram-dev` compliance checklist) since Taro weapp builds face the exact same WeChat privacy, domain, and 2 MB per-package / 20 MB total limits.
-- See [Taro Performance Guide](./references/taro-performance.md) for `CustomWrapper`, `VirtualList`, CSS/WXSS size reduction, and Taro 4 Webpack 5 (`mini.webpackChain`) vs Vite (`vitePlugins`) optimization.
+- Before WeChat submission, run `wx_audit_project` (or invoke the `miniprogram-reviewer` / `miniprogram-perf-doctor` agents) since Taro weapp builds face the exact same WeChat privacy, domain, and 2 MB per-package / 20 MB total limits.
+- See [Taro Performance Guide](./references/taro-performance.md) for `CustomWrapper`, `baseLevel = 16` nesting optimization, `VirtualList`, CSS/WXSS size reduction, and Taro 4 Webpack 5 (`mini.webpackChain`) vs Vite (`vitePlugins`) optimization.

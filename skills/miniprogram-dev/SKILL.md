@@ -47,6 +47,6 @@ After scaffolding:
 ## 5. Pre-Submission Audit & Verification
 
 Before shipping or submitting to WeChat review:
-1. Run `wx_audit_project` to catch secret/`private.*.key` leaks, insecure `http://`/`ws://` URLs, missing/empty `wx:key`, `setData` in loops/`onPageScroll`, missing `requiredPrivateInfos`, broken `getUserProfile`, and missing page files.
+1. Run `wx_audit_project` to catch secret/`private.*.key` leaks, insecure `http://`/`ws://` URLs, missing/empty `wx:key`, `setData` in loops/`onPageScroll`, deep WXML/list nesting (`PERF_DOM_DEEP_NESTING`, `PERF_LIST_ITEM_DEEP_NESTING`, `PERF_REDUNDANT_WRAPPER`), missing `requiredPrivateInfos`, broken `getUserProfile`, and missing page files.
 2. Run `wx_analyze_bundle` to verify main/subpackage sizes against the 2 MB / 20 MB limits and detect oversized local assets or `miniprogram_npm` bloat.
 3. Consult [WeChat Review & Compliance Checklist](./references/review-and-compliance.md) before submitting for review.

@@ -10,9 +10,9 @@ Full-lifecycle WeChat Mini Program development plugin for Google Antigravity, co
 
 ### 1. Always-On Rules (`rules/AGENTS.md`)
 - Per-package (`<= 2 MB` for main and each subpackage) & total package (`<= 20 MB`) guardrails, `lazyCodeLoading`, and subpackage strategy
-- `setData` performance discipline and `wx:key` requirements
+- `setData` performance discipline, DOM/WXML/JSX nesting depth (`baseLevel = 16` guardrail), and `wx:key` requirements
 - Secret & compliance protection (`appSecret` / `private.<appid>.key` leakage, HTTPS/WSS, `requiredPrivateInfos`, privacy authorization, deprecated APIs)
-- Taro (`CustomWrapper`, `*.config.ts`) & CloudBase (`cloud.getWXContext().OPENID`) best practices
+- Taro (`CustomWrapper`, `*.config.ts`, `baseLevel` awareness) & CloudBase (`cloud.getWXContext().OPENID`) best practices
 
 ### 2. Skills (`skills/`)
 | Skill | Purpose |
@@ -25,13 +25,13 @@ Full-lifecycle WeChat Mini Program development plugin for Google Antigravity, co
 
 ### 3. Specialized Subagents (`agents/`)
 - **`miniprogram-reviewer`**: Read-only security, privacy compliance, `setData`, and maintainability reviewer outputting `P0`/`P1`/`P2` findings with file & line citations.
-- **`miniprogram-perf-doctor`**: Diagnoses 2 MB / 20 MB bundle limits, oversized local assets, `miniprogram_npm` bloat, `setData` bottlenecks, and subpackage/Skyline optimizations.
+- **`miniprogram-perf-doctor`**: Diagnoses 2 MB / 20 MB bundle limits, oversized local assets, `miniprogram_npm` bloat, DOM/JSX/WXML nesting depth & Taro `baseLevel` risks, and `setData`/Skyline bottlenecks.
 
 ### 4. Zero-Dependency Local MCP Server (`mcp-server/server.mjs`)
 Configured via `mcp_config.json` (`wechat-miniprogram-tools`), using pure Node.js built-ins (`>= 18`):
-- `wx_detect_project`: Inspect project stack, configs, pages, subpackages, renderer, and DevTools CLI availability
+- `wx_detect_project`: Inspect project stack, configs, pages, subpackages, Taro `baseLevel`, renderer, and DevTools CLI availability
 - `wx_analyze_bundle`: Measure Main Package vs Subpackage sizes against 2 MB / 20 MB limits and locate oversized assets
-- `wx_audit_project`: Scan for security, privacy, config, and `setData` / WXML anti-patterns
+- `wx_audit_project`: Scan for security, privacy, config, `setData` / WXML anti-patterns, and DOM/JSX/WXML nesting depth (`domNesting`, Taro `baseLevel`, list-loop depth, redundant wrappers)
 - `wx_scaffold_item`: Generate Native pages/components, Taro React/Vue pages, and CloudBase cloud functions
 - `wx_devtools_cli`: Execute WeChat DevTools CLI commands safely across macOS and Windows
 - `wx_automator_probe`: Check `miniprogram-automator`, DevTools CLI, and automation port readiness, plus generate E2E test templates
