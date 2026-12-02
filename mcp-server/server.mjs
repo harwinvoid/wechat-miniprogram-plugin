@@ -34,10 +34,18 @@ import {
   sanitizeJsSource,
   stripWxmlComments,
 } from './text-utils.mjs';
+import {
+  MAX_COMPRESS_FILE_BYTES,
+  bytesToKb,
+  bytesToMb,
+  compressPackageBucket,
+  isSourcemapFile,
+  measureFileCompression,
+} from './bundle-compression.mjs';
 
 const SERVER_INFO = {
   name: 'wechat-miniprogram-tools',
-  version: '1.1.0',
+  version: '1.2.0',
 };
 
 // Ordered latest-first per MCP version negotiation rules.
@@ -592,18 +600,28 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
       ? rootAppJson.subpackages
       : [];
 
+  const createPackageBucket = (extra = {}) => ({
+    ...extra,
+    bytes: 0,
+    minifiedBytes: 0,
+    precompressedBytes: 0,
+    compressibleBuffers: [],
+  });
+
   const subMetaMap = new Map();
   for (const sp of subPackagesRaw) {
     if (!sp || typeof sp !== 'object' || typeof sp.root !== 'string') continue;
     const normalizedRoot = sp.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     if (!normalizedRoot) continue;
     if (!subMetaMap.has(normalizedRoot)) {
-      subMetaMap.set(normalizedRoot, {
-        root: normalizedRoot,
-        name: sp.name || null,
-        independent: Boolean(sp.independent),
-        bytes: 0,
-      });
+      subMetaMap.set(
+        normalizedRoot,
+        createPackageBucket({
+          root: normalizedRoot,
+          name: sp.name || null,
+          independent: Boolean(sp.independent),
+        })
+      );
     }
   }
   const subRoots = Array.from(subMetaMap.keys()).sort((a, b) => b.length - a.length);
@@ -616,11 +634,20 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
   const packIgnore = createPackIgnoreMatcher(meta.projectConfig?.packOptions);
   const allFiles = walkFiles(scanRoot, { skipDirs, skipPaths, rootRealPath: dir });
 
+  const mainBucket = createPackageBucket();
   let totalBytes = 0;
-  let mainBytes = 0;
+  let totalMinifiedBytes = 0;
   let npmBytes = 0;
+  let npmMinifiedBytes = 0;
+  let npmGzipBytes = 0;
   let countedFiles = 0;
   let ignoredFilesCount = 0;
+  let sourcemapCount = 0;
+  let sourcemapBytes = 0;
+  let codeRawBytes = 0;
+  let codeMinifiedBytes = 0;
+  let sourceMapRefCount = 0;
+  let devWebpackMarkerCount = 0;
   const fileSizes = [];
   const largeAssets = [];
 
@@ -642,33 +669,152 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
     if (!stat.isFile()) continue;
 
     const size = stat.size;
-    countedFiles += 1;
-    totalBytes += size;
-    fileSizes.push({ path: relFromScan, bytes: size });
-
-    if (
+    const ext = path.extname(filePath).toLowerCase();
+    const matchedSub = subRoots.find((sub) => relFromScan === sub || relFromScan.startsWith(`${sub}/`));
+    const targetBucket = matchedSub ? subMetaMap.get(matchedSub) : mainBucket;
+    const isNpmFile =
       relFromScan === 'miniprogram_npm' ||
       relFromScan.startsWith('miniprogram_npm/') ||
-      relFromScan.includes('/miniprogram_npm/')
-    ) {
-      npmBytes += size;
+      relFromScan.includes('/miniprogram_npm/');
+
+    countedFiles += 1;
+    totalBytes += size;
+    targetBucket.bytes += size;
+    if (isNpmFile) npmBytes += size;
+
+    // Sourcemap (.map) files are present in dev builds but excluded when uploading to WeChat.
+    if (isSourcemapFile(relFromScan)) {
+      sourcemapCount += 1;
+      sourcemapBytes += size;
+      fileSizes.push({
+        path: relFromScan,
+        bytes: size,
+        kb: bytesToKb(size),
+        minifiedBytes: 0,
+        minifiedKb: 0,
+        gzipBytes: 0,
+        gzipKb: 0,
+        brotliBytes: 0,
+        brotliKb: 0,
+        sourcemap: true,
+      });
+      continue;
     }
 
-    const matchedSub = subRoots.find((sub) => relFromScan === sub || relFromScan.startsWith(`${sub}/`));
-    if (matchedSub) {
-      subMetaMap.get(matchedSub).bytes += size;
-    } else {
-      mainBytes += size;
+    let rawBuf = null;
+    if (size <= MAX_COMPRESS_FILE_BYTES) {
+      try {
+        rawBuf = fs.readFileSync(filePath);
+      } catch {
+        rawBuf = null;
+      }
     }
 
-    const ext = path.extname(filePath).toLowerCase();
+    const measured = measureFileCompression(filePath, ext, size, rawBuf);
+    totalMinifiedBytes += measured.minifiedBytes;
+    targetBucket.minifiedBytes += measured.minifiedBytes;
+
+    if (measured.precompressed || !measured.minifiedBuf) {
+      targetBucket.precompressedBytes += measured.minifiedBytes;
+    } else if (measured.minifiedBuf.length > 0) {
+      targetBucket.compressibleBuffers.push(measured.minifiedBuf);
+    }
+
+    if (measured.isTextCode) {
+      codeRawBytes += size;
+      codeMinifiedBytes += measured.minifiedBytes;
+      if (measured.hasSourceMapRef) sourceMapRefCount += 1;
+      if (measured.hasDevWebpackMarker) devWebpackMarkerCount += 1;
+    }
+
+    if (isNpmFile) {
+      npmMinifiedBytes += measured.minifiedBytes;
+      npmGzipBytes += measured.gzipBytes;
+    }
+
+    fileSizes.push({
+      path: relFromScan,
+      bytes: size,
+      kb: bytesToKb(size),
+      minifiedBytes: measured.minifiedBytes,
+      minifiedKb: bytesToKb(measured.minifiedBytes),
+      gzipBytes: measured.gzipBytes,
+      gzipKb: bytesToKb(measured.gzipBytes),
+      brotliBytes: measured.brotliBytes,
+      brotliKb: bytesToKb(measured.brotliBytes),
+    });
+
     if (ASSET_EXTS.has(ext) && size > LARGE_ASSET_THRESHOLD) {
-      largeAssets.push({ path: relFromScan, bytes: size, kb: Number((size / 1024).toFixed(1)) });
+      largeAssets.push({
+        path: relFromScan,
+        bytes: size,
+        kb: bytesToKb(size),
+        gzipBytes: measured.gzipBytes,
+        gzipKb: bytesToKb(measured.gzipBytes),
+      });
     }
   }
 
   fileSizes.sort((a, b) => b.bytes - a.bytes);
   largeAssets.sort((a, b) => b.bytes - a.bytes);
+
+  const mainCompressed = compressPackageBucket(mainBucket);
+  let totalGzipBytes = mainCompressed.gzipBytes;
+  let totalBrotliBytes = mainCompressed.brotliBytes;
+
+  const subPackagesOutput = Array.from(subMetaMap.values()).map((sp) => {
+    const comp = compressPackageBucket(sp);
+    totalGzipBytes += comp.gzipBytes;
+    totalBrotliBytes += comp.brotliBytes;
+    return {
+      root: sp.root,
+      name: sp.name,
+      independent: sp.independent,
+      bytes: sp.bytes,
+      kb: bytesToKb(sp.bytes),
+      mb: bytesToMb(sp.bytes),
+      withinLimit: sp.bytes <= MAIN_PACKAGE_LIMIT,
+      minifiedBytes: sp.minifiedBytes,
+      minifiedKb: bytesToKb(sp.minifiedBytes),
+      minifiedMb: bytesToMb(sp.minifiedBytes),
+      minifiedWithinLimit: sp.minifiedBytes <= MAIN_PACKAGE_LIMIT,
+      gzipBytes: comp.gzipBytes,
+      gzipKb: bytesToKb(comp.gzipBytes),
+      gzipMb: bytesToMb(comp.gzipBytes),
+      gzipWithinLimit: comp.gzipBytes <= MAIN_PACKAGE_LIMIT,
+      brotliBytes: comp.brotliBytes,
+      brotliKb: bytesToKb(comp.brotliBytes),
+      brotliMb: bytesToMb(comp.brotliBytes),
+    };
+  });
+
+  const codeSavingsPercent =
+    codeRawBytes > 0 ? Number((((codeRawBytes - codeMinifiedBytes) / codeRawBytes) * 100).toFixed(1)) : 0;
+  const devBuildSignals = [];
+  if (sourcemapCount > 0) {
+    devBuildSignals.push(
+      `Found ${sourcemapCount} sourcemap (.map) file(s) totaling ${bytesToKb(sourcemapBytes)} KB (excluded from minified/compressed package totals).`
+    );
+  }
+  if (sourceMapRefCount > 0) {
+    devBuildSignals.push(`Found ${sourceMapRefCount} code file(s) with sourceMappingURL references.`);
+  }
+  if (devWebpackMarkerCount > 0) {
+    devBuildSignals.push(`Found ${devWebpackMarkerCount} JS file(s) with unminified webpack dev comments or eval sourceURL wrappers.`);
+  }
+  if (codeRawBytes >= 32 * 1024 && codeSavingsPercent >= 20) {
+    devBuildSignals.push(
+      `Code files shrink by ${codeSavingsPercent}% (${bytesToKb(codeRawBytes)} KB -> ${bytesToKb(codeMinifiedBytes)} KB) from comment/whitespace stripping alone.`
+    );
+  }
+  if (meta.projectConfig?.setting?.minified === false) {
+    devBuildSignals.push('project.config.json setting.minified is false.');
+  }
+  const isLikelyDevBuild =
+    sourcemapCount > 0 ||
+    sourceMapRefCount > 0 ||
+    devWebpackMarkerCount > 0 ||
+    (codeRawBytes >= 32 * 1024 && codeSavingsPercent >= 25);
 
   const warnings = [];
   if (scanAppJsonRes.exists && scanAppJsonRes.error) {
@@ -678,20 +824,44 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
     const msg = `Invalid JSON in ${errItem.file}: ${errItem.error}`;
     if (!warnings.includes(msg)) warnings.push(msg);
   }
-  if (mainBytes > MAIN_PACKAGE_LIMIT) {
-    warnings.push(`Main package exceeds 2 MB limit (${mainBytes} > ${MAIN_PACKAGE_LIMIT} bytes).`);
-  } else if (mainBytes > MAIN_PACKAGE_LIMIT * 0.75) {
-    warnings.push(`Main package exceeds 75% of 2 MB limit (${mainBytes} bytes).`);
+  if (isLikelyDevBuild) {
+    warnings.push(
+      `Current scanRoot appears to be an unminified dev build (${devBuildSignals[0]}). Run a production build (e.g. NODE_ENV=production / npm run build:weapp) and verify final .wxapkg sizes in WeChat DevTools Code Dependency Analysis.`
+    );
   }
-  for (const sp of subMetaMap.values()) {
-    if (sp.bytes > MAIN_PACKAGE_LIMIT) {
+  if (mainBucket.minifiedBytes > MAIN_PACKAGE_LIMIT) {
+    warnings.push(
+      `Main package exceeds 2,048 KB limit even after lightweight minification (${bytesToKb(mainBucket.minifiedBytes)} KB minified, ${bytesToKb(mainBucket.bytes)} KB raw, ${bytesToKb(mainCompressed.gzipBytes)} KB gzip).`
+    );
+  } else if (mainBucket.bytes > MAIN_PACKAGE_LIMIT) {
+    warnings.push(
+      `Main package raw size exceeds 2,048 KB (${bytesToKb(mainBucket.bytes)} KB raw), while estimated minified size is ${bytesToKb(mainBucket.minifiedBytes)} KB (${bytesToKb(mainCompressed.gzipBytes)} KB gzip); verify production build size.`
+    );
+  } else if (mainBucket.minifiedBytes > MAIN_PACKAGE_LIMIT * 0.75) {
+    warnings.push(
+      `Main package exceeds 75% of 2,048 KB limit (${bytesToKb(mainBucket.minifiedBytes)} KB minified, ${bytesToKb(mainBucket.bytes)} KB raw).`
+    );
+  }
+  for (const sp of subPackagesOutput) {
+    const label = sp.independent ? 'Independent subpackage' : 'Subpackage';
+    if (sp.minifiedBytes > MAIN_PACKAGE_LIMIT) {
       warnings.push(
-        `${sp.independent ? 'Independent subpackage' : 'Subpackage'} "${sp.root}" exceeds 2 MB limit (${sp.bytes} > ${MAIN_PACKAGE_LIMIT} bytes).`
+        `${label} "${sp.root}" exceeds 2,048 KB limit even after lightweight minification (${sp.minifiedKb} KB minified, ${sp.kb} KB raw, ${sp.gzipKb} KB gzip).`
+      );
+    } else if (sp.bytes > MAIN_PACKAGE_LIMIT) {
+      warnings.push(
+        `${label} "${sp.root}" raw size exceeds 2,048 KB (${sp.kb} KB raw), while estimated minified size is ${sp.minifiedKb} KB (${sp.gzipKb} KB gzip).`
       );
     }
   }
-  if (totalBytes > TOTAL_PACKAGE_LIMIT) {
-    warnings.push(`Total bundle exceeds 20 MB limit (${totalBytes} > ${TOTAL_PACKAGE_LIMIT} bytes).`);
+  if (totalMinifiedBytes > TOTAL_PACKAGE_LIMIT) {
+    warnings.push(
+      `Total bundle exceeds 20,480 KB limit even after lightweight minification (${bytesToKb(totalMinifiedBytes)} KB minified, ${bytesToKb(totalBytes)} KB raw).`
+    );
+  } else if (totalBytes > TOTAL_PACKAGE_LIMIT) {
+    warnings.push(
+      `Total bundle raw size exceeds 20,480 KB (${bytesToKb(totalBytes)} KB raw), while estimated minified size is ${bytesToKb(totalMinifiedBytes)} KB (${bytesToKb(totalGzipBytes)} KB gzip).`
+    );
   }
   if (rootAppJson?.lazyCodeLoading !== 'requiredComponents') {
     warnings.push('Missing or invalid "lazyCodeLoading": "requiredComponents" in app.json.');
@@ -704,34 +874,71 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
     scanRoot,
     limits: {
       perPackageBytes: MAIN_PACKAGE_LIMIT,
+      perPackageKb: 2048,
       totalBytes: TOTAL_PACKAGE_LIMIT,
+      totalKb: 20480,
+    },
+    buildProfile: {
+      isLikelyDevBuild,
+      signals: devBuildSignals,
+      sourcemapCount,
+      sourcemapBytes,
+      sourcemapKb: bytesToKb(sourcemapBytes),
+      codeRawBytes,
+      codeMinifiedBytes,
+      codeSavingsPercent,
     },
     mainPackage: {
-      bytes: mainBytes,
-      mb: Number((mainBytes / (1024 * 1024)).toFixed(3)),
-      withinLimit: mainBytes <= MAIN_PACKAGE_LIMIT,
+      bytes: mainBucket.bytes,
+      kb: bytesToKb(mainBucket.bytes),
+      mb: bytesToMb(mainBucket.bytes),
+      withinLimit: mainBucket.bytes <= MAIN_PACKAGE_LIMIT,
+      minifiedBytes: mainBucket.minifiedBytes,
+      minifiedKb: bytesToKb(mainBucket.minifiedBytes),
+      minifiedMb: bytesToMb(mainBucket.minifiedBytes),
+      minifiedWithinLimit: mainBucket.minifiedBytes <= MAIN_PACKAGE_LIMIT,
+      gzipBytes: mainCompressed.gzipBytes,
+      gzipKb: bytesToKb(mainCompressed.gzipBytes),
+      gzipMb: bytesToMb(mainCompressed.gzipBytes),
+      gzipWithinLimit: mainCompressed.gzipBytes <= MAIN_PACKAGE_LIMIT,
+      brotliBytes: mainCompressed.brotliBytes,
+      brotliKb: bytesToKb(mainCompressed.brotliBytes),
+      brotliMb: bytesToMb(mainCompressed.brotliBytes),
     },
-    subPackages: Array.from(subMetaMap.values()).map((sp) => ({
-      root: sp.root,
-      name: sp.name,
-      independent: sp.independent,
-      bytes: sp.bytes,
-      mb: Number((sp.bytes / (1024 * 1024)).toFixed(3)),
-      withinLimit: sp.bytes <= MAIN_PACKAGE_LIMIT,
-    })),
+    subPackages: subPackagesOutput,
     total: {
       bytes: totalBytes,
-      mb: Number((totalBytes / (1024 * 1024)).toFixed(3)),
+      kb: bytesToKb(totalBytes),
+      mb: bytesToMb(totalBytes),
       withinLimit: totalBytes <= TOTAL_PACKAGE_LIMIT,
+      minifiedBytes: totalMinifiedBytes,
+      minifiedKb: bytesToKb(totalMinifiedBytes),
+      minifiedMb: bytesToMb(totalMinifiedBytes),
+      minifiedWithinLimit: totalMinifiedBytes <= TOTAL_PACKAGE_LIMIT,
+      gzipBytes: totalGzipBytes,
+      gzipKb: bytesToKb(totalGzipBytes),
+      gzipMb: bytesToMb(totalGzipBytes),
+      gzipWithinLimit: totalGzipBytes <= TOTAL_PACKAGE_LIMIT,
+      brotliBytes: totalBrotliBytes,
+      brotliKb: bytesToKb(totalBrotliBytes),
+      brotliMb: bytesToMb(totalBrotliBytes),
       fileCount: countedFiles,
     },
     ignoredFilesCount,
     miniprogramNpmBytes: npmBytes,
+    miniprogramNpm: {
+      bytes: npmBytes,
+      kb: bytesToKb(npmBytes),
+      minifiedBytes: npmMinifiedBytes,
+      minifiedKb: bytesToKb(npmMinifiedBytes),
+      gzipBytes: npmGzipBytes,
+      gzipKb: bytesToKb(npmGzipBytes),
+    },
     lazyCodeLoading: rootAppJson?.lazyCodeLoading || null,
     largeAssets,
     topLargestFiles: fileSizes.slice(0, 15),
     warnings,
-    note: 'Sizes reflect uncompressed disk bytes after applying packOptions.ignore and default non-packaged exclusions; WeChat enforces limits on compiled .wxapkg packages.',
+    note: 'Reports three size views after packOptions.ignore & default exclusions: (1) raw disk bytes, (2) lightweight code-minified estimate (strips comments/whitespace/JSON formatting and excludes .map sourcemaps; closest to WeChat 2,048 KB .wxapkg cap, while production Terser/esbuild mangling & tree-shaking typically save an additional 10-25% on JS), and (3) package-stream gzip & brotli sizes (real node:zlib transfer sizes).',
   };
 }
 
@@ -1914,7 +2121,7 @@ const TOOLS = [
   {
     name: 'wx_analyze_bundle',
     description:
-      'Analyze Mini Program Main Package vs Subpackage byte sizes against 2 MB / 20 MB limits (honoring packOptions.ignore) and flag oversized local assets.',
+      'Analyze Mini Program Main Package vs Subpackage sizes (raw disk, lightweight code-minified estimate, and package-stream gzip/brotli) against 2,048 KB / 20,480 KB limits, detect dev unminified builds & sourcemaps, and flag oversized local assets.',
     inputSchema: {
       type: 'object',
       properties: {

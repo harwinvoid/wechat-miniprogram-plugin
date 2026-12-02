@@ -130,9 +130,20 @@ jobs:
                 const aud = JSON.parse((await req("tools/call", { name: "wx_audit_project", arguments: { projectPath: tmp } })).result.content[0].text);
                 assert.strictEqual(aud.domNesting.filesAnalyzed, 2);
                 assert.ok(aud.domNesting.maxSingleFileDepth <= 3);
+                fs.mkdirSync(path.join(tmp, "dist/pages/index"), { recursive: true });
+                fs.writeFileSync(path.join(tmp, "project.config.json"), JSON.stringify({ miniprogramRoot: "dist/" }));
+                fs.writeFileSync(path.join(tmp, "dist/app.json"), JSON.stringify({ pages: ["pages/index/index"], lazyCodeLoading: "requiredComponents" }, null, 2));
+                fs.writeFileSync(path.join(tmp, "dist/pages/index/index.js"), "/* dev comment */\n".repeat(400) + "Page({ data: { ok: true } });\n//# sourceMappingURL=index.js.map\n");
+                fs.writeFileSync(path.join(tmp, "dist/pages/index/index.js.map"), "{\"version\":3,\"mappings\":\"" + "A".repeat(4096) + "\"}");
+                const bun = JSON.parse((await req("tools/call", { name: "wx_analyze_bundle", arguments: { projectPath: tmp } })).result.content[0].text);
+                assert.strictEqual(bun.buildProfile.isLikelyDevBuild, true);
+                assert.strictEqual(bun.buildProfile.sourcemapCount, 1);
+                assert.ok(bun.mainPackage.minifiedBytes < bun.mainPackage.bytes);
+                assert.ok(bun.mainPackage.gzipBytes > 0 && bun.mainPackage.gzipBytes <= bun.mainPackage.minifiedBytes);
+                assert.ok(bun.mainPackage.brotliBytes > 0 && bun.mainPackage.brotliBytes <= bun.mainPackage.minifiedBytes);
                 proc.stdin.end();
                 proc.kill();
-                console.log("MCP nesting audit smoke test passed.");
+                console.log("MCP nesting & compressed bundle smoke test passed.");
               } finally {
                 fs.rmSync(tmp, { recursive: true, force: true });
               }

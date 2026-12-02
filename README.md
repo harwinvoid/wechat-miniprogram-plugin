@@ -30,7 +30,7 @@ Full-lifecycle WeChat Mini Program development plugin for Google Antigravity, co
 ### 4. Zero-Dependency Local MCP Server (`mcp-server/server.mjs`)
 Configured via `mcp_config.json` (`wechat-miniprogram-tools`), using pure Node.js built-ins (`>= 18`):
 - `wx_detect_project`: Inspect project stack, configs, pages, subpackages, Taro `baseLevel`, renderer, and DevTools CLI availability
-- `wx_analyze_bundle`: Measure Main Package vs Subpackage sizes against 2 MB / 20 MB limits and locate oversized assets
+- `wx_analyze_bundle`: Measure Main Package vs Subpackage sizes (raw disk, code-minified estimate, and package-stream gzip/brotli) against 2,048 KB / 20,480 KB limits, detect dev unminified builds & `.map` sourcemaps, and locate oversized assets
 - `wx_audit_project`: Scan for security, privacy, config, `setData` / WXML anti-patterns, and DOM/JSX/WXML nesting depth (`domNesting`, Taro `baseLevel`, list-loop depth, redundant wrappers)
 - `wx_scaffold_item`: Generate Native pages/components, Taro React/Vue pages, and CloudBase cloud functions
 - `wx_devtools_cli`: Execute WeChat DevTools CLI commands safely across macOS and Windows
