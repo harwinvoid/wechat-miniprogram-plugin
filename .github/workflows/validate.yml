@@ -48,8 +48,12 @@ jobs:
             if (!Array.isArray(manifest.suggestedPrompts) || manifest.suggestedPrompts.length !== 3) {
               throw new Error("suggestedPrompts must contain exactly 3 prompts");
             }
-            for (const reqFile of ["README.md", "LICENSE", "mcp_config.json", "rules/AGENTS.md"]) {
+            for (const reqFile of ["README.md", "LICENSE", "mcp_config.json", "rules/wechat-miniprogram.md"]) {
               if (!fs.existsSync(reqFile)) throw new Error(`Missing required file: ${reqFile}`);
+            }
+            const ruleSrc = fs.readFileSync("rules/wechat-miniprogram.md", "utf8");
+            if (!/^---\r?\n[\s\S]*?\btrigger:\s*model_decision\b[\s\S]*?\bdescription:\s*.+[\s\S]*?\r?\n---/.test(ruleSrc)) {
+              throw new Error("rules/wechat-miniprogram.md must declare trigger: model_decision and description frontmatter");
             }
             JSON.parse(fs.readFileSync("mcp_config.json", "utf8"));
 

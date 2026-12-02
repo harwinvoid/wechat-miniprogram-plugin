@@ -36,7 +36,7 @@ agy plugin list --json
 Confirm `wechat-miniprogram` is listed, `enabled: true`, and exposes:
 - `skills` (5): `miniprogram-dev`, `taro-miniprogram`, `cloudbase-dev`, `wechat-devtools-cli`, `miniprogram-e2e-testing`
 - `agents` (2): `miniprogram-reviewer`, `miniprogram-perf-doctor`
-- `rules` (1): `AGENTS.md`
+- `rules` (1): `wechat-miniprogram.md` (`trigger: model_decision`)
 - `mcpServers` (1): `wechat-miniprogram-tools`
 - `hooks` (0): none bundled globally by design
 

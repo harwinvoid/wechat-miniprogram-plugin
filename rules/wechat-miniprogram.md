@@ -1,3 +1,8 @@
+---
+trigger: model_decision
+description: "Apply whenever creating, modifying, reviewing, or auditing WeChat Mini Program projects (微信小程序、WXML、WXSS、Taro weapp、CloudBase 云开发、Skyline、miniprogram-ci)."
+---
+
 # WeChat Mini Program Engineering Rules
 
 Apply these guardrails whenever creating, modifying, reviewing, or auditing WeChat Mini Program projects (Native WXML/WXSS/TS, Taro, or CloudBase).
