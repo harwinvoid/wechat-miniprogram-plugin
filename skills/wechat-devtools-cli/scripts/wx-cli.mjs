@@ -91,6 +91,14 @@ function isExecutedDirectly() {
 }
 
 if (isExecutedDirectly()) {
+  process.stderr.on('error', () => {});
+  process.stdout.on('error', (err) => {
+    if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) {
+      process.exit(0);
+    }
+    process.exit(1);
+  });
+
   const rawArgv = process.argv.slice(2);
   const wantsJson = rawArgv.includes('--json');
 

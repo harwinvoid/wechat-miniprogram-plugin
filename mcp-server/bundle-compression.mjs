@@ -36,6 +36,10 @@ export const PRECOMPRESSED_BINARY_EXTS = new Set([
 // Cap in-memory minification/compression per file to prevent OOM on huge media blobs.
 export const MAX_COMPRESS_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
+// Cap per-package stream concatenation buffer at 32 MB (well above WeChat's 20 MB total cap)
+// so scanning unignored huge directories never spikes RAM.
+export const MAX_PACKAGE_STREAM_BYTES = 32 * 1024 * 1024; // 32 MB
+
 export function bytesToKb(bytes) {
   return Number((bytes / 1024).toFixed(1));
 }
@@ -63,6 +67,7 @@ export function minifyJsLightweight(content) {
   let pendingNewline = false;
   let lastEmitted = '';
   const parenStack = [];
+  const templateExprDepths = [];
 
   const isIdentChar = (c) =>
     (c >= 'a' && c <= 'z') ||
@@ -115,6 +120,43 @@ export function minifyJsLightweight(content) {
     }
   };
 
+  const scanTemplateChunk = () => {
+    const start = i;
+    while (i < len) {
+      const c = content[i];
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (c === '$' && i + 1 < len && content[i + 1] === '{') {
+        i += 2;
+        out.push(content.slice(start, i));
+        templateExprDepths.push(0);
+        lastEmitted = '{';
+        lastSigChar = '{';
+        lastWord = '';
+        pendingSpace = false;
+        pendingNewline = false;
+        return;
+      }
+      if (c === '`') {
+        i += 1;
+        out.push(content.slice(start, i));
+        lastEmitted = '`';
+        lastSigChar = '`';
+        lastWord = '';
+        pendingSpace = false;
+        pendingNewline = false;
+        return;
+      }
+      i += 1;
+    }
+    if (start < len) {
+      out.push(content.slice(start, len));
+      lastEmitted = content[len - 1];
+    }
+  };
+
   while (i < len) {
     const ch = content[i];
     const next = i + 1 < len ? content[i + 1] : '';
@@ -152,8 +194,8 @@ export function minifyJsLightweight(content) {
       continue;
     }
 
-    // String or template literal
-    if (ch === "'" || ch === '"' || ch === '`') {
+    // Single- or double-quoted string literal
+    if (ch === "'" || ch === '"') {
       emitSeparatorBefore(ch);
       const quote = ch;
       const start = i;
@@ -174,6 +216,42 @@ export function minifyJsLightweight(content) {
       out.push(lit);
       lastEmitted = quote;
       lastSigChar = quote;
+      lastWord = '';
+      continue;
+    }
+
+    // Template literal (supports nested `${ ... }` expressions)
+    if (ch === '`') {
+      emitSeparatorBefore('`');
+      out.push('`');
+      i += 1;
+      scanTemplateChunk();
+      continue;
+    }
+
+    if (ch === '{' && templateExprDepths.length > 0) {
+      emitSeparatorBefore('{');
+      templateExprDepths[templateExprDepths.length - 1] += 1;
+      out.push('{');
+      lastEmitted = '{';
+      lastSigChar = '{';
+      lastWord = '';
+      i += 1;
+      continue;
+    }
+
+    if (ch === '}' && templateExprDepths.length > 0) {
+      emitSeparatorBefore('}');
+      out.push('}');
+      i += 1;
+      if (templateExprDepths[templateExprDepths.length - 1] === 0) {
+        templateExprDepths.pop();
+        scanTemplateChunk();
+        continue;
+      }
+      templateExprDepths[templateExprDepths.length - 1] -= 1;
+      lastEmitted = '}';
+      lastSigChar = '}';
       lastWord = '';
       continue;
     }
@@ -473,14 +551,15 @@ export function measureFileCompression(filePath, ext, rawSize, rawBuf) {
 
 /**
  * Compress a package bucket's combined compressible buffers with gzip and brotli
- * (matching .wxapkg whole-package stream compression) plus precompressed binary bytes.
+ * (matching .wxapkg whole-package stream compression) plus precompressed & overflow bytes.
  */
 export function compressPackageBucket(bucket) {
-  let gzipBytes = bucket.precompressedBytes;
-  let brotliBytes = bucket.precompressedBytes;
+  let gzipBytes = bucket.precompressedBytes + (bucket.overflowGzipBytes || 0);
+  let brotliBytes = bucket.precompressedBytes + (bucket.overflowBrotliBytes || 0);
 
   if (bucket.compressibleBuffers.length > 0) {
     const combined = Buffer.concat(bucket.compressibleBuffers);
+    bucket.compressibleBuffers.length = 0; // release memory promptly
     if (combined.length > 0) {
       gzipBytes += Math.min(combined.length, zlib.gzipSync(combined, { level: 6 }).length);
       brotliBytes += Math.min(

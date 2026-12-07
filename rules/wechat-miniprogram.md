@@ -31,4 +31,4 @@ Apply these guardrails whenever creating, modifying, reviewing, or auditing WeCh
 - **CloudBase & CloudRun**: Inside cloud functions, always derive caller identity via `cloud.getWXContext().OPENID` (never trust client-supplied `event.openid` or `event.userId`; note `cloud.DYNAMIC_CURRENT_ENV` is server-only and HTTP/timer triggers have empty `OPENID`). In CloudRun (`wx.cloud.callContainer`), trust only gateway-injected `x-wx-openid` headers. Configure collection security rules and database indexes for production queries.
 
 ## 5. Bundled Tooling Preference
-- Prefer the bundled `wechat-miniprogram-tools` MCP tools (`wx_detect_project`, `wx_analyze_bundle`, `wx_audit_project`, `wx_scaffold_item`, `wx_devtools_cli`, `wx_automator_probe`) when inspecting projects, auditing code/bundles, scaffolding files, or driving WeChat DevTools.
+- Prefer the bundled `wx-tools` MCP tools (`wx_detect_project`, `wx_analyze_bundle`, `wx_audit_project`, `wx_scaffold_item`, `wx_devtools_cli`, `wx_automator_probe`) when inspecting projects, auditing code/bundles, scaffolding files, or driving WeChat DevTools.

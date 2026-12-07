@@ -30,12 +30,14 @@ import {
 } from './nesting-audit.mjs';
 import {
   buildLineIndex,
+  extractVueScriptPreservingLines,
   lineFromIndex,
   sanitizeJsSource,
   stripWxmlComments,
 } from './text-utils.mjs';
 import {
   MAX_COMPRESS_FILE_BYTES,
+  MAX_PACKAGE_STREAM_BYTES,
   bytesToKb,
   bytesToMb,
   compressPackageBucket,
@@ -44,8 +46,8 @@ import {
 } from './bundle-compression.mjs';
 
 const SERVER_INFO = {
-  name: 'wechat-miniprogram-tools',
-  version: '1.2.0',
+  name: 'wx-tools',
+  version: '1.2.1',
 };
 
 // Ordered latest-first per MCP version negotiation rules.
@@ -605,6 +607,9 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
     bytes: 0,
     minifiedBytes: 0,
     precompressedBytes: 0,
+    streamBufferedBytes: 0,
+    overflowGzipBytes: 0,
+    overflowBrotliBytes: 0,
     compressibleBuffers: [],
   });
 
@@ -717,7 +722,13 @@ function handleAnalyzeBundle({ projectPath, targetDir }) {
     if (measured.precompressed || !measured.minifiedBuf) {
       targetBucket.precompressedBytes += measured.minifiedBytes;
     } else if (measured.minifiedBuf.length > 0) {
-      targetBucket.compressibleBuffers.push(measured.minifiedBuf);
+      if (targetBucket.streamBufferedBytes + measured.minifiedBuf.length <= MAX_PACKAGE_STREAM_BYTES) {
+        targetBucket.compressibleBuffers.push(measured.minifiedBuf);
+        targetBucket.streamBufferedBytes += measured.minifiedBuf.length;
+      } else {
+        targetBucket.overflowGzipBytes += measured.gzipBytes;
+        targetBucket.overflowBrotliBytes += measured.brotliBytes;
+      }
     }
 
     if (measured.isTextCode) {
@@ -1532,7 +1543,9 @@ function handleAuditProject({ projectPath }) {
       continue;
     }
 
-    const secretSource = !isJson && !isWxml && !isWxss ? sanitizeJsSource(content, { blankStrings: false }) : content;
+    const isVue = ext === '.vue';
+    const jsAuditableSource = isVue ? extractVueScriptPreservingLines(content) : content;
+    const secretSource = !isJson && !isWxml && !isWxss ? sanitizeJsSource(jsAuditableSource, { blankStrings: false }) : content;
     secretKeyRe.lastIndex = 0;
     while ((m = secretKeyRe.exec(secretSource)) !== null) {
       if (isPlaceholderSecret(m[1])) continue;
@@ -1582,9 +1595,9 @@ function handleAuditProject({ projectPath }) {
       continue;
     }
 
-    // JS / TS / JSX / TSX / Vue source checks
-    const codeNoComments = sanitizeJsSource(content, { blankStrings: false });
-    const codeClean = sanitizeJsSource(content, { blankStrings: true });
+    // JS / TS / JSX / TSX / Vue <script> source checks
+    const codeNoComments = sanitizeJsSource(jsAuditableSource, { blankStrings: false });
+    const codeClean = sanitizeJsSource(jsAuditableSource, { blankStrings: true });
 
     // 4. NETWORK_INSECURE_HTTP (http:// and ws:// inside balanced network calls)
     scanInsecureNetworkCalls(codeNoComments, codeClean, lineOffsets, rel, findings);
@@ -1943,6 +1956,7 @@ async function handleDevToolsCli(argsInput) {
 function probePortHost(port, host, timeoutMs = 800) {
   return new Promise((resolve) => {
     const socket = new net.Socket();
+    socket.unref();
     let settled = false;
     const finish = (open) => {
       if (settled) return;
@@ -2215,9 +2229,50 @@ function isValidRequestId(id) {
   return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id));
 }
 
+let shuttingDown = false;
+let rl = null;
+
+function safeStderrWrite(message) {
+  if (shuttingDown || process.stderr.destroyed || !process.stderr.writable) return;
+  try {
+    process.stderr.write(message);
+  } catch {
+    // Ignore EPIPE / destroyed stream when parent already exited
+  }
+}
+
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (rl) {
+    try {
+      rl.close();
+    } catch {
+      // Ignore close errors during teardown
+    }
+  }
+  process.exit(code);
+}
+
+function isBrokenPipeError(err) {
+  return Boolean(err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED'));
+}
+
 function sendMessage(payload) {
-  if (process.stdout.destroyed || !process.stdout.writable) return;
-  process.stdout.write(`${JSON.stringify(payload)}\n`);
+  if (shuttingDown || process.stdout.destroyed || !process.stdout.writable) {
+    shutdown(0);
+    return;
+  }
+  try {
+    process.stdout.write(`${JSON.stringify(payload)}\n`);
+  } catch (err) {
+    if (isBrokenPipeError(err)) {
+      shutdown(0);
+      return;
+    }
+    safeStderrWrite(`[wx-tools] stdout write failed: ${err?.stack || err?.message || String(err)}\n`);
+    shutdown(1);
+  }
 }
 
 function sendResult(id, result) {
@@ -2338,28 +2393,45 @@ async function handleRequest(msg) {
 }
 
 process.stdout.on('error', (err) => {
-  if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) {
-    process.exit(0);
+  if (isBrokenPipeError(err)) {
+    shutdown(0);
+    return;
   }
-  process.stderr.write(`[wechat-miniprogram-tools] stdout error: ${err?.stack || err?.message || String(err)}\n`);
-  process.exit(1);
+  safeStderrWrite(`[wx-tools] stdout error: ${err?.stack || err?.message || String(err)}\n`);
+  shutdown(1);
 });
+
+// Prevent broken stderr pipe from triggering EPIPE -> uncaughtException infinite spin loops.
+process.stderr.on('error', () => {});
 
 process.on('unhandledRejection', (reason) => {
   const detail = reason instanceof Error ? reason.stack || reason.message : String(reason);
-  process.stderr.write(`[wechat-miniprogram-tools] Unhandled rejection: ${detail}\n`);
+  safeStderrWrite(`[wx-tools] Unhandled rejection: ${detail}\n`);
 });
 
 process.on('uncaughtException', (err) => {
-  if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) {
-    process.exit(0);
+  if (isBrokenPipeError(err)) {
+    shutdown(0);
+    return;
   }
-  process.stderr.write(`[wechat-miniprogram-tools] Uncaught exception: ${err?.stack || err?.message || String(err)}\n`);
-  process.exit(1);
+  safeStderrWrite(`[wx-tools] Uncaught exception: ${err?.stack || err?.message || String(err)}\n`);
+  shutdown(1);
 });
 
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+process.on('SIGTERM', () => shutdown(0));
+process.on('SIGINT', () => shutdown(0));
+if (process.platform !== 'win32') {
+  process.on('SIGHUP', () => shutdown(0));
+}
+
+rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('close', () => shutdown(0));
+process.stdin.on('end', () => shutdown(0));
+process.stdin.on('close', () => shutdown(0));
+process.stdin.on('error', () => shutdown(0));
+
 rl.on('line', (line) => {
+  if (shuttingDown) return;
   const trimmed = line.trim();
   if (!trimmed) return;
   let parsed;

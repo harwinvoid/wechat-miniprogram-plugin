@@ -141,9 +141,16 @@ jobs:
                 assert.ok(bun.mainPackage.minifiedBytes < bun.mainPackage.bytes);
                 assert.ok(bun.mainPackage.gzipBytes > 0 && bun.mainPackage.gzipBytes <= bun.mainPackage.minifiedBytes);
                 assert.ok(bun.mainPackage.brotliBytes > 0 && bun.mainPackage.brotliBytes <= bun.mainPackage.minifiedBytes);
-                proc.stdin.end();
-                proc.kill();
-                console.log("MCP nesting & compressed bundle smoke test passed.");
+                await new Promise((resolveExit, rejectExit) => {
+                  const timer = setTimeout(() => rejectExit(new Error("MCP server did not exit on stdin close")), 2000);
+                  proc.once("exit", (code) => {
+                    clearTimeout(timer);
+                    if (code === 0) resolveExit();
+                    else rejectExit(new Error(`Expected clean exit 0, got ${code}`));
+                  });
+                  proc.stdin.end();
+                });
+                console.log("MCP nesting, compressed bundle & clean exit smoke test passed.");
               } finally {
                 fs.rmSync(tmp, { recursive: true, force: true });
               }

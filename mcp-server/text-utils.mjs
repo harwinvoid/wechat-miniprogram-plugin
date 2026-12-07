@@ -97,10 +97,29 @@ export function stripWxmlComments(content) {
   return parts.join('');
 }
 
+export function extractVueScriptPreservingLines(content) {
+  const len = content.length;
+  const out = new Array(len);
+  for (let k = 0; k < len; k += 1) {
+    out[k] = content[k] === '\n' ? '\n' : ' ';
+  }
+  const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = scriptRe.exec(content)) !== null) {
+    const bodyStart = m.index + m[0].indexOf('>') + 1;
+    const bodyEnd = bodyStart + m[1].length;
+    for (let k = bodyStart; k < bodyEnd; k += 1) {
+      out[k] = content[k];
+    }
+  }
+  return out.join('');
+}
+
 /**
  * Strip JS/TS comments (`//...`, `/*...* /`) while preserving string literals, regex literals,
- * and exact line offsets. When `blankStrings` is true, also blanks string/regex interiors
- * (keeping delimiters and newlines) so structural scanners cannot be misled.
+ * nested template literal `${...}` expressions, and exact line offsets. When `blankStrings` is
+ * true, also blanks string/regex/template-text interiors (keeping delimiters, `${...}` code,
+ * and newlines) so structural scanners cannot be misled.
  */
 export function sanitizeJsSource(content, { blankStrings = false } = {}) {
   const len = content.length;
@@ -109,6 +128,38 @@ export function sanitizeJsSource(content, { blankStrings = false } = {}) {
   let lastSigChar = '';
   let lastWord = '';
   const parenStack = [];
+  const templateExprDepths = [];
+
+  const scanTemplateChunk = () => {
+    while (i < len) {
+      const c = content[i];
+      if (c === '\\') {
+        out[i] = blankStrings ? ' ' : c;
+        i += 1;
+        if (i < len) {
+          out[i] = content[i] === '\n' ? '\n' : blankStrings ? ' ' : content[i];
+          i += 1;
+        }
+        continue;
+      }
+      if (c === '$' && i + 1 < len && content[i + 1] === '{') {
+        out[i++] = '$';
+        out[i++] = '{';
+        templateExprDepths.push(0);
+        lastSigChar = '{';
+        lastWord = '';
+        return;
+      }
+      if (c === '`') {
+        out[i++] = '`';
+        lastSigChar = '`';
+        lastWord = '';
+        return;
+      }
+      out[i] = c === '\n' ? '\n' : blankStrings ? ' ' : c;
+      i += 1;
+    }
+  };
 
   while (i < len) {
     const ch = content[i];
@@ -140,8 +191,8 @@ export function sanitizeJsSource(content, { blankStrings = false } = {}) {
       continue;
     }
 
-    // String or template literal
-    if (ch === "'" || ch === '"' || ch === '`') {
+    // Single- or double-quoted string literal
+    if (ch === "'" || ch === '"') {
       const quote = ch;
       out[i++] = quote;
       while (i < len) {
@@ -163,6 +214,35 @@ export function sanitizeJsSource(content, { blankStrings = false } = {}) {
         i += 1;
       }
       lastSigChar = quote;
+      lastWord = '';
+      continue;
+    }
+
+    // Template literal (supports nested `${ ... }` expressions)
+    if (ch === '`') {
+      out[i++] = '`';
+      scanTemplateChunk();
+      continue;
+    }
+
+    // Track braces inside active template `${ ... }` expressions
+    if (ch === '{' && templateExprDepths.length > 0) {
+      templateExprDepths[templateExprDepths.length - 1] += 1;
+      out[i++] = '{';
+      lastSigChar = '{';
+      lastWord = '';
+      continue;
+    }
+    if (ch === '}' && templateExprDepths.length > 0) {
+      if (templateExprDepths[templateExprDepths.length - 1] === 0) {
+        templateExprDepths.pop();
+        out[i++] = '}';
+        scanTemplateChunk();
+        continue;
+      }
+      templateExprDepths[templateExprDepths.length - 1] -= 1;
+      out[i++] = '}';
+      lastSigChar = '}';
       lastWord = '';
       continue;
     }

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "wechat-miniprogram-tools": {
+    "wx-tools": {
       "command": "node",
       "args": ["${PLUGIN_ROOT}/mcp-server/server.mjs"]
     }

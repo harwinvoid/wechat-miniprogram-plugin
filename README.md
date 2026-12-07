@@ -28,7 +28,7 @@ Full-lifecycle WeChat Mini Program development plugin for Google Antigravity, co
 - **`miniprogram-perf-doctor`**: Diagnoses 2 MB / 20 MB bundle limits, oversized local assets, `miniprogram_npm` bloat, DOM/JSX/WXML nesting depth & Taro `baseLevel` risks, and `setData`/Skyline bottlenecks.
 
 ### 4. Zero-Dependency Local MCP Server (`mcp-server/server.mjs`)
-Configured via `mcp_config.json` (`wechat-miniprogram-tools`), using pure Node.js built-ins (`>= 18`):
+Configured via `mcp_config.json` (`wx-tools`), using pure Node.js built-ins (`>= 18`):
 - `wx_detect_project`: Inspect project stack, configs, pages, subpackages, Taro `baseLevel`, renderer, and DevTools CLI availability
 - `wx_analyze_bundle`: Measure Main Package vs Subpackage sizes (raw disk, code-minified estimate, and package-stream gzip/brotli) against 2,048 KB / 20,480 KB limits, detect dev unminified builds & `.map` sourcemaps, and locate oversized assets
 - `wx_audit_project`: Scan for security, privacy, config, `setData` / WXML anti-patterns, and DOM/JSX/WXML nesting depth (`domNesting`, Taro `baseLevel`, list-loop depth, redundant wrappers)
@@ -80,7 +80,7 @@ agy plugin list
 
 ### Verify MCP Server Connection
 
-Open **Additional Options (...) > MCP Servers** (or run `/mcp`) and confirm **`wechat-miniprogram-tools`** is connected and exposes all 6 `wx_*` tools.
+Open **Additional Options (...) > MCP Servers** (or run `/mcp`) and confirm **`wx-tools`** is connected and exposes all 6 `wx_*` tools.
 
 ---
 
@@ -94,7 +94,7 @@ Open **Additional Options (...) > MCP Servers** (or run `/mcp`) and confirm **`w
 
 ## Privacy & Safety
 
-- **100% local & zero telemetry**: `wechat-miniprogram-tools` runs locally over stdio using Node.js built-ins only—no analytics, telemetry, or external network requests.
+- **100% local & zero telemetry**: `wx-tools` runs locally over stdio using Node.js built-ins only—no analytics, telemetry, or external network requests.
 - **Upload confirmation guardrail**: `wechat-devtools-cli` requires explicit user confirmation of target `appid`, `version`, and `desc` before executing `upload`.
 
 ## Optional Workspace-Local Hook Recipe
