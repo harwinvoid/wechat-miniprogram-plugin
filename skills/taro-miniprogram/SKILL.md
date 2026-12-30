@@ -30,7 +30,7 @@ Use this skill when `wx_detect_project` reports `taro-react` or `taro-vue` (or w
 - Access route params via `useLoad((options) => ...)` or `Taro.getCurrentInstance().router?.params`.
 - Avoid browser-only APIs (`document.getElementById`, `window.localStorage`, `history.pushState`); use `Taro.createSelectorQuery()`, `Taro.setStorageSync()`, and `Taro.navigateTo()`.
 - Wrap native custom components cleanly via `usingComponents` in `*.config.ts` and handle event detail (`e.detail`).
-- See [Taro WeChat Pitfalls](./references/taro-wechat-pitfalls.md) for React 18 / Vue 3, share-hook config flags, selector scope, and compilation traps.
+- See [Taro WeChat Pitfalls](./references/taro-wechat-pitfalls.md) for React 18 / Vue 3, share-hook config flags, selector scope, dynamic sibling `cn` replacement, `pure-view`/`static-view` `.nn` template swaps, keep-alive `<ScrollView>` patterns, and compilation traps.
 
 ## 4. Performance, Nesting Depth & Review Readiness
 
